@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# file-index — надежный индексатор файлов (Лабораторная 1)
+# Строгий режим + trap + атомарная запись + логирование + NUL-safe обход.
+
+set -Eeuo pipefail   # E: trap ERR ловит ошибки в функциях; u: неинициализированные переменны; pipefail: падение в конвейере
+
+SCRIPT_NAME="file-index"
+SCRIPT_VERSION="1.0.0"
+LOG_LEVEL=1          # 0=DEBUG 1=INFO 2=WARN 3=ERROR
+TEMP_FILE=""         # временный файл для атомарной записи
+
+# ---------- логирование (в stderr, чтобы stdout оставался чистым) ----------
+log() {
+    local level="$1"; shift
+    local msg="$*"
+    local tag
+    case "$level" in
+        0) tag="DEBUG" ;;
+        1) tag="INFO"  ;;
+        2) tag="WARN"  ;;
+        3) tag="ERROR" ;;
+        *) tag="?"     ;;
+    esac
+    if (( level >= LOG_LEVEL )); then
+        printf '%s [%s] %s\n' "$SCRIPT_NAME" "$tag" "$msg" >&2
+    fi
+}
+
+# ---------- очистка ресурсов по trap ----------
+cleanup() {
+    local rc=$?
+    if [[ -n "$TEMP_FILE" && -e "$TEMP_FILE" ]]; then
+        rm -f -- "$TEMP_FILE"
+        log 1 "Удалён временный файл: $TEMP_FILE"
+    fi
+    exit "$rc"
+}
+trap cleanup EXIT INT TERM
+
+# ---------- help / version ----------
+usage() {
+    cat <<USAGE
+$SCRIPT_NAME $SCRIPT_VERSION — индексатор файлов в каталоге.
+
+Использование:
+  $SCRIPT_NAME --root DIR --output FILE [опции]
+
+Обязательные:
+  --root DIR          каталог для обхода
+  --output FILE       файл результата (CSV или JSONL)
+
+Опции:
+  --format csv|jsonl  формат вывода (по умолчанию csv)
+  --exclude PATTERN   исключить пути по glob-шаблону (можно несколько раз)
+  --max-size BYTES    учитывать только файлы размером <= BYTES
+  --dry-run           построить индекс во временном файле, не трогая --output
+  --verbose           уровень логирования DEBUG
+  --quiet             уровень логирования WARN
+  -h, --help          эта справка
+  -V, --version       версия
+USAGE
+}
+
+# ---------- разбор длинных опций (ручной, без eval) ----------
+parse_args() {
+    ROOT=""; OUTPUT=""; FORMAT="csv"; MAX_SIZE=""; DRY_RUN=0
+    EXCLUDES=()
+    while (( $# > 0 )); do
+        case "$1" in
+            --root)      ROOT="${2:-}"; shift 2 ;;
+            --root=*)    ROOT="${1#*=}"; shift ;;
+            --output)    OUTPUT="${2:-}"; shift 2 ;;
+            --output=*)  OUTPUT="${1#*=}"; shift ;;
+            --format)    FORMAT="${2:-}"; shift 2 ;;
+            --format=*)  FORMAT="${1#*=}"; shift ;;
+            --exclude)   EXCLUDES+=("${2:-}"); shift 2 ;;
+            --exclude=*) EXCLUDES+=("${1#*=}"); shift ;;
+            --max-size)  MAX_SIZE="${2:-}"; shift 2 ;;
+            --max-size=*) MAX_SIZE="${1#*=}"; shift ;;
+            --dry-run)   DRY_RUN=1; shift ;;
+            --verbose)   LOG_LEVEL=0; shift ;;
+            --quiet)     LOG_LEVEL=2; shift ;;
+            -h|--help)   usage; exit 0 ;;
+            -V|--version) printf '%s %s\n' "$SCRIPT_NAME" "$SCRIPT_VERSION"; exit 0 ;;
+            *) log 3 "Неизвестный аргумент: $1"; usage >&2; exit 2 ;;
+        esac
+    done
+}
+
+# ---------- валидация ----------
+validate() {
+    [[ -n "$ROOT"   ]] || { log 3 "Не задан --root"; exit 2; }
+    [[ -n "$OUTPUT" ]] || { log 3 "Не задан --output"; exit 2; }
+    [[ -d "$ROOT"   ]] || { log 3 "Корень не существует или не каталог: $ROOT"; exit 1; }
+    case "$FORMAT" in
+        csv|jsonl) ;;
+        *) log 3 "Недопустимый формат: $FORMAT (ожидается csv|jsonl)"; exit 2 ;;
+    esac
+    if [[ -n "$MAX_SIZE" ]]; then
+        [[ "$MAX_SIZE" =~ ^[0-9]+$ ]] || { log 3 "--max-size должен быть целым >=0"; exit 2; }
+    fi
+    log 0 "Валидация пройдена: root=$ROOT format=$FORMAT max_size=${MAX_SIZE:-∞} excludes=${#EXCLUDES[@]} dry_run=$DRY_RUN"
+}
+
+# ---------- экранирование CSV ----------
+csv_field() {
+    local v="$1"
+    if [[ "$v" == *","* || "$v" == *'"'* || "$v" == *$'\n'* ]]; then
+        v="${v//\"/\"\"}"
+        printf '"%s"' "$v"
+    else
+        printf '%s' "$v"
+    fi
+}
+
+# ---------- экранирование JSON ----------
+json_str() {
+    local v="$1"
+    v="${v//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    v="${v//$'\n'/\\n}"
+    v="${v//$'\t'/\\t}"
+    v="${v//$'\r'/\\r}"
+    printf '"%s"' "$v"
+}
+
+# ---------- обход + сериализация (пишем во временный файл) ----------
+build_index() {
+    local out_dir
+    out_dir="$(dirname -- "$OUTPUT")"
+    [[ -d "$out_dir" ]] || { log 3 "Каталог вывода не существует: $out_dir"; exit 1; }
+    # временный файл в ТОЙ ЖЕ ФС, что и output — тогда mv будет атомарной заменой
+    TEMP_FILE="$(mktemp -- "$out_dir/.file-index.XXXXXX")"
+    log 1 "Временный файл: $TEMP_FILE"
+
+    # заголовок для CSV
+    if [[ "$FORMAT" == "csv" ]]; then
+        printf 'path,size,mtime,type,sha256,owner,group\n' > "$TEMP_FILE"
+    fi
+
+    # строим find с исключениями и лимитом размера (NUL-безопасно)
+    local find_args=( "$ROOT" )
+    local pat
+    for pat in "${EXCLUDES[@]}"; do
+        find_args+=( -not -path "*$pat*" )
+    done
+    if [[ -n "$MAX_SIZE" ]]; then
+        find_args+=( -size "-$((MAX_SIZE + 1))c" )
+    fi
+
+    local count=0
+    local path size mtime ftype owner group hash
+    # read -d '' читает NUL-разделённые имена -> пробелы/переводы строк в именах безопасны
+    while IFS= read -r -d '' path; do
+        size="$(stat -c '%s' -- "$path" 2>/dev/null || echo 0)"
+        mtime="$(stat -c '%Y' -- "$path" 2>/dev/null || echo 0)"
+        ftype="$(stat -c '%F' -- "$path" 2>/dev/null || echo unknown)"
+        owner="$(stat -c '%U' -- "$path" 2>/dev/null || echo unknown)"
+        group="$(stat -c '%G' -- "$path" 2>/dev/null || echo unknown)"
+        hash=""
+        if [[ "$ftype" == "regular file" ]]; then
+            if [[ -r "$path" ]]; then
+                hash="$(sha256sum -- "$path" 2>/dev/null | cut -d' ' -f1 || true)"
+            else
+                log 2 "Файл недоступен для чтения, хеш пропущен: $path"
+            fi
+        fi
+        if [[ "$FORMAT" == "csv" ]]; then
+            printf '%s,%s,%s,%s,%s,%s,%s\n' \
+                "$(csv_field "$path")" "$size" "$mtime" \
+                "$(csv_field "$ftype")" "$(csv_field "$hash")" \
+                "$(csv_field "$owner")" "$(csv_field "$group")" >> "$TEMP_FILE"
+        else
+            printf '{"path":%s,"size":%s,"mtime":%s,"type":%s,"sha256":%s,"owner":%s,"group":%s}\n' \
+                "$(json_str "$path")" "$size" "$mtime" \
+                "$(json_str "$ftype")" "$(json_str "$hash")" \
+                "$(json_str "$owner")" "$(json_str "$group")" >> "$TEMP_FILE"
+        fi
+        (( count++ )) || true
+    done < <(find "${find_args[@]}" -print0)
+
+    log 1 "Просканировано объектов: $count"
+
+    if (( DRY_RUN )); then
+        log 1 "DRY-RUN: индекс готов во временном файле, --output НЕ изменяется"
+        rm -f -- "$TEMP_FILE"; TEMP_FILE=""
+        return 0
+    fi
+
+    # атомарная замена: mv в пределах одной ФС = атомарная операция
+    mv -f -- "$TEMP_FILE" "$OUTPUT"
+    TEMP_FILE=""
+    log 1 "Индекс записан: $OUTPUT"
+}
+
+main() {
+    parse_args "$@"
+    validate
+    build_index
+}
+main "$@"
