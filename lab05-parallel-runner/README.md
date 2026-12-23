@@ -3,12 +3,13 @@
 ## Что делает
 Запускает команды из файла параллельно с пулом workers, собирает exit-коды, поддерживает таймауты и логирование.
 
-## Быстрый старт
-````bash
-./parallel-run --jobs jobs.txt --max-workers 4
-./parallel-run --jobs jobs.txt --format json
-./parallel-run --jobs jobs.txt --timeout 10 --log-dir /tmp/logs
-```
+## Обязательные режимы (из методички)
+
+    parallel-run --jobs jobs.txt
+    parallel-run --jobs jobs.txt --max-workers 4
+    parallel-run --jobs jobs.txt --timeout 10
+    parallel-run --jobs jobs.txt --format json
+    parallel-run --jobs jobs.txt --log-dir /tmp/logs
 
 ## Опции
 | Опция | Описание |
@@ -17,11 +18,11 @@
 | --max-workers N | число параллельных процессов (4 по умолчанию) |
 | --timeout SEC | таймаут на одно задание (0 = без лимита) |
 | --log-dir DIR | директория для логов stdout/stderr |
-| --format text\|json | формат отчёта |
+| --format text/json | формат отчёта |
 | -h / -V | справка / версия |
 
 ## Формат jobs.txt
-По одной команде на строку. Пустые строки и строки, начинающиеся с `#`, пропускаются.
+По одной команде на строку. Пустые строки и строки с `#` пропускаются.
 
 ## Архитектура
 - `parse_args` — разбор опций, валидация

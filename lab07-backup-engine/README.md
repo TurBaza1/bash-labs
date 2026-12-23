@@ -4,14 +4,13 @@
 Создаёт архивы каталога, хранит N последних бэкапов, поддерживает восстановление и проверку целостности (sha256).
 
 ## Обязательные режимы (из методички)
-````bash
-backupctl --source DIR --dest DIR
-backupctl --source DIR --dest DIR --keep N
-backupctl --source DIR --dest DIR --dry-run
-backupctl --list --dest DIR
-backupctl --restore --dest DIR --from BACKUP
-backupctl --verify --dest DIR --from BACKUP
-```
+
+    backupctl --source DIR --dest DIR
+    backupctl --source DIR --dest DIR --keep N
+    backupctl --source DIR --dest DIR --dry-run
+    backupctl --list --dest DIR
+    backupctl --restore --dest DIR --from BACKUP
+    backupctl --verify --dest DIR --from BACKUP
 
 ## Опции
 | Опция | Описание |
@@ -28,20 +27,20 @@ backupctl --verify --dest DIR --from BACKUP
 | -h / -V | справка / версия |
 
 ## Архитектура
-- parse_args — разбор опций, валидация dest/format
-- do_backup — создание архива + sha256 файл + ротация
-- do_list — вывод списка бэкапов с размером и sha256
-- do_restore — распаковка в target
-- do_verify — проверка sha256sum -c
+- `parse_args` — разбор опций, валидация dest/format
+- `do_backup` — создание архива + sha256 файл + ротация
+- `do_list` — вывод списка бэкапов с размером и sha256
+- `do_restore` — распаковка в target
+- `do_verify` — проверка sha256sum -c
 
 ## Ротация
-После создания бэкапа скрипт считает все backup-*.ext в --dest, сортирует по имени (timestamp в имени = хронологический порядок), удаляет самые старые, если их больше --keep.
+После создания бэкапа скрипт считает все `backup-*.<ext>` в --dest, сортирует по имени (timestamp в имени = хронологический порядок), удаляет самые старые, если их больше `--keep`.
 
 ## Ограничения
 1. Timestamp в имени бэкапа — секунды (YYYYMMDDTHHMMSSZ). При быстром повторном запуске имена совпадают.
 2. Нет инкрементальных бэкапов (только полные).
 3. --restore распаковывает в --source (или текущий каталог).
-4. --verify требует наличия .sha256 файла рядом с бэкапом.
+4. --verify требует наличия `.sha256` файла рядом с бэкапом.
 
 ## Тесты
 bats tests/backupctl.bats — 12 tests, 0 failures.
@@ -50,7 +49,7 @@ bats tests/backupctl.bats — 12 tests, 0 failures.
 1. Почему ротация по имени файла, а не по mtime? Имя содержит timestamp в ISO-формате, лексикографическая сортировка = хронологическая. mtime может измениться при копировании.
 2. Зачем sha256 файл рядом с бэкапом? Позволяет проверить целостность без пересчёта (sha256sum -c). Пересчёт нужен только при отсутствии файла.
 3. Чем tar.gz отличается от tar.bz2? bz2 даёт лучшее сжатие, но медленнее. Для больших текстовых данных — bz2, для смешанных — gz.
-4. Как сделать инкрементальный бэкап? Использовать tar --listed-incremental — хранит список изменённых файлов с прошлого бэкапа.
+4. Как сделать инкрементальный бэкап? Использовать `tar --listed-incremental` — хранит список изменённых файлов с прошлого бэкапа.
 
 ## Автор
 TurBaza1 (artur.valiullin.03.03@gmail.com)
