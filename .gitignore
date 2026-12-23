@@ -1,3 +1,4 @@
 out/
 *.tmp
 lab04-filesystem-auditor/fixtures/sample/
+lab07-backup-engine/source/
