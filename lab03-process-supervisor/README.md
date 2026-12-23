@@ -10,6 +10,7 @@
 ./run-supervised --command "echo test" --dry-run
 ./run-supervised --command "cmd" --status-file /tmp/status.txt
 eof
+```
 
 ## Архитектура
 - `parse_args` — разбор длинных опций, валидация timeout/retries

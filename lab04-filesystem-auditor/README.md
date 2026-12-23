@@ -8,4 +8,5 @@
 fs-audit --root DIR --policy policy.conf
 fs-audit --root DIR --policy policy.conf --format json
 fs-audit --root DIR --policy policy.conf --fix --dry-run
-fs-audit --root DIR --policy policy.conf --fix
+fs-audit --root DIR --policy policy.conf --fix```
+

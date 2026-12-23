@@ -11,6 +11,7 @@ awk -v LINES=100000 -f scripts/generate-logs.awk > fixtures/access.log
 ./log-report --input fixtures/access.log --from 2026-10-01T00:00:00Z --to 2026-10-31T23:59:59Z
 ./log-report --input current.log --compare base.log
 
+```
 
 ## Опции
 | Опция | Описание |

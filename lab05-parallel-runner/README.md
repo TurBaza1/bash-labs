@@ -8,6 +8,7 @@
 ./parallel-run --jobs jobs.txt --max-workers 4
 ./parallel-run --jobs jobs.txt --format json
 ./parallel-run --jobs jobs.txt --timeout 10 --log-dir /tmp/logs
+```
 
 ## Опции
 | Опция | Описание |
