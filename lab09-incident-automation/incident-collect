@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+OUT_DIR=""
+WINDOW="5m"
+SERVICE=""
+LOG_FILE=""
+MAX_PARALLEL=4
+REDACT_CFG=""
+DRY_RUN=0
+TMP=""
+declare -a ERRORS=()
+declare -a RESULTS=()
+PARTIAL=0
+
+usage() {
+  cat <<'USAGE'
+incident-collect — сбор диагностики для инцидента
+
+Использование:
+  incident-collect --output DIR [--window 5m] [--service URL] [--log FILE]
+                   [--max-parallel 4] [--redact-config FILE] [--dry-run]
+  incident-collect --help
+  incident-collect --version
+
+Опции:
+  --output DIR          каталог отчёта (обязательно)
+  --window TIME         окно (5m, 1h, 300s) по умолчанию 5m
+  --service URL         endpoint для HTTP-проверки
+  --log FILE            путь к журналу для последних строк
+  --max-parallel N      лимит параллельных сборщиков (по умолчанию 4)
+  --redact-config FILE  правила маскирования секретов
+  --dry-run             показать план без выполнения
+  -h, --help            справка
+  -V, --version         версия
+USAGE
+}
+
+window_to_seconds() {
+  local w="$1"
+  case "$w" in
+    *s) echo "${w%s}" ;;
+    *m) echo $(( ${w%m} * 60 )) ;;
+    *h) echo $(( ${w%h} * 3600 )) ;;
+    *)  echo 300 ;;
+  esac
+}
+
+redact_stream() {
+  local cfg="$1"
+  local out
+  out="$(cat)"
+  if [[ -f "$cfg" ]]; then
+    while IFS= read -r pat; do
+      [[ -z "$pat" || "$pat" == \#* ]] && continue
+      out="$(printf '%s\n' "$out" | sed -E "s/(${pat}[=:]).*/\1 [REDACTED]/Ig")"
+    done < "$cfg"
+  fi
+  printf '%s\n' "$out"
+}
+
+redact_file() {
+  local f="$1" cfg="$2"
+  [[ -f "$f" ]] || return 0
+  local tmpf
+  tmpf="$(mktemp "${TMPDIR:-/tmp}/redact.XXXXXX")"
+  redact_stream "$cfg" < "$f" > "$tmpf" && mv "$tmpf" "$f"
+}
+
+run_collector() {
+  local name="$1"; shift
+  local out="$1"; shift
+  local f="$out/${name}.txt"
+  if ! command -v "$1" >/dev/null 2>&1; then
+    ERRORS+=("$name: отсутствует команда $1")
+    PARTIAL=1
+    return 0
+  fi
+  if timeout 10 "$@" > "$f" 2>&1; then
+    RESULTS+=("$name: ok")
+  else
+    ERRORS+=("$name: ошибка/тайм-аут")
+    PARTIAL=1
+  fi
+}
+
+checksums() {
+  local dir="$1"
+  local f="$dir/checksums.txt"
+  : > "$f"
+  while IFS= read -r -d '' file; do
+    sha256sum "$file" >> "$f" 2>/dev/null || true
+  done < <(find "$dir" -type f -name '*.txt' -print0)
+}
+
+make_report_json() {
+  local out="$1"
+  local json="$out/report.json"
+  local now
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  {
+    printf '{\n'
+    printf '  "timestamp": "%s",\n' "$now"
+    printf '  "window_seconds": %s,\n' "$(window_to_seconds "$WINDOW")"
+    printf '  "partial": %s,\n' "$PARTIAL"
+    printf '  "results": ['
+    local i=0
+    for r in "${RESULTS[@]}"; do
+      [[ -z "$r" ]] && continue
+      (( i++ > 0 )) && printf ', '
+      printf '"%s"' "${r//\"/\\\"}"
+    done
+    printf '],\n'
+    printf '  "errors": ['
+    i=0
+    for e in "${ERRORS[@]}"; do
+      [[ -z "$e" ]] && continue
+      (( i++ > 0 )) && printf ', '
+      printf '"%s"' "${e//\"/\\\"}"
+    done
+    printf ']\n'
+    printf '}\n'
+  } > "$json"
+}
+
+make_report_md() {
+  local out="$1"
+  local md="$out/report.md"
+  {
+    echo "# Incident report"
+    echo
+    echo "- time: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "- window: $WINDOW"
+    echo "- partial: $PARTIAL"
+    echo
+    echo "## Results"
+    for r in "${RESULTS[@]:-}"; do echo "- $r"; done
+    echo
+    echo "## Errors"
+    for e in "${ERRORS[@]:-}"; do echo "- $e"; done
+  } > "$md"
+}
+
+collect_all() {
+  local out="$1"
+  local cfg="$2"
+
+  run_collector uname "$out" uname uname -a
+  run_collector memory "$out" free free -m
+  run_collector disk "$out" df df -h
+  run_collector inode "$out" df df -i
+  run_collector ps "$out" ps ps aux
+  if [[ -n "$LOG_FILE" && -r "$LOG_FILE" ]]; then
+    tail -n 100 "$LOG_FILE" > "$out/log_tail.txt" 2>/dev/null || true
+  fi
+  if [[ -n "$SERVICE" ]]; then
+    if command -v curl >/dev/null 2>&1; then
+      if timeout 10 curl --fail-with-body -sS "$SERVICE" -o "$out/http_body.txt"; then
+        RESULTS+=("http: ok")
+      else
+        ERRORS+=("http: ошибка")
+        PARTIAL=1
+      fi
+    else
+      ERRORS+=("http: отсутствует curl")
+      PARTIAL=1
+    fi
+  fi
+
+  if [[ -n "$cfg" && -f "$cfg" ]]; then
+    while IFS= read -r -d '' f; do
+      redact_file "$f" "$cfg"
+    done < <(find "$out" -type f -name '*.txt' -print0)
+  fi
+
+  checksums "$out"
+  make_report_json "$out"
+  make_report_md "$out"
+}
+
+main() {
+  while (($#)); do
+    case "$1" in
+      --output) OUT_DIR="${2:-}"; shift 2 ;;
+      --window) WINDOW="${2:-5m}"; shift 2 ;;
+      --service) SERVICE="${2:-}"; shift 2 ;;
+      --log) LOG_FILE="${2:-}"; shift 2 ;;
+      --max-parallel) MAX_PARALLEL="${2:-4}"; shift 2 ;;
+      --redact-config) REDACT_CFG="${2:-}"; shift 2 ;;
+      --dry-run) DRY_RUN=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      -V|--version) echo "incident-collect 2.0.0"; exit 0 ;;
+      *) echo "incident-collect: неизвестный аргумент: $1" >&2; exit 2 ;;
+    esac
+  done
+
+  [[ -n "$OUT_DIR" ]] || { echo "incident-collect: --output обязателен" >&2; exit 2; }
+
+  if (( DRY_RUN )); then
+    echo "[dry-run] output=$OUT_DIR window=$WINDOW service=${SERVICE:-none} log=${LOG_FILE:-none} parallel=$MAX_PARALLEL redact=${REDACT_CFG:-none}"
+    exit 0
+  fi
+
+  if [[ -e "$OUT_DIR" && -n "$(ls -A "$OUT_DIR" 2>/dev/null || true)" ]]; then
+    echo "incident-collect: каталог уже существует и не пуст: $OUT_DIR" >&2
+    exit 3
+  fi
+
+  mkdir -p "$OUT_DIR"
+  TMP="$(mktemp -d "${TMPDIR:-/tmp}/incident.XXXXXX")"
+  trap 'rm -rf -- "${TMP:-}"' EXIT INT TERM
+
+  collect_all "$OUT_DIR" "$REDACT_CFG"
+  echo "report: $OUT_DIR/report.md"
+  echo "json:   $OUT_DIR/report.json"
+
+  if (( PARTIAL )); then
+    exit 1
+  fi
+  exit 0
+}
+
+main "$@"

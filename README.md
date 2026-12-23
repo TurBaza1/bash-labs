@@ -11,6 +11,6 @@
 - [Лаба 6: Сетевой мониторинг (http-probe)](lab06-network-probe/README.md)
 - [Лаба 7: Резервное копирование (backupctl)](lab07-backup-engine/README.md)
 - [Лаба 8: Тестируемый проект (bashkit)](./lab08-tested-project/README.md)
-- Лаба 9: Автоматизация инцидентов (incident-collect) — в процессе
+- [Лаба 9: Автоматизация инцидентов (incident-collect)](./lab09-incident-automation/README.md)
 
 ## Структура
