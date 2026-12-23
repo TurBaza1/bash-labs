@@ -4,7 +4,7 @@
 Запускает команду с таймаутом, перезапускает при падении, логирует stdout/stderr в отдельные файлы, пишет статус-файл с PID и временем запуска.
 
 ## Быстрый старт
-```bash
+````bash
 ./run-supervised --command "echo hello" --log-dir /tmp/logs
 ./run-supervised --command "sleep 10" --timeout 2 --retries 3
 ./run-supervised --command "echo test" --dry-run

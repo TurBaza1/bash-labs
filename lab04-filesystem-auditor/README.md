@@ -4,7 +4,7 @@
 Сканирует каталог, сверяет права/владельцев/setuid с policy.conf, выводит нарушения в text/json, опционально чинит (`--fix` / `--dry-run`).
 
 ## Обязательные режимы (из методички)
-```bash
+````bash
 fs-audit --root DIR --policy policy.conf
 fs-audit --root DIR --policy policy.conf --format json
 fs-audit --root DIR --policy policy.conf --fix --dry-run

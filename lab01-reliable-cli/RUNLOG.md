@@ -1,19 +1,19 @@
 # Журнал запуска file-index
 
 ## Проверка синтаксиса
-```bash
+````bash
 $ bash -n file-index
 SYNTAX OK
-```
+````
 
 ## Проверка ShellCheck
-```bash
+````bash
 $ shellcheck file-index
 SHELLCHECK OK
-```
+````
 
 ## Версия и справка
-```bash
+````bash
 $ ./file-index --version
 file-index 1.0.0
 $ ./file-index --help
@@ -35,10 +35,10 @@ file-index 1.0.0 — индексатор файлов в каталоге.
   --quiet             уровень логирования WARN
   -h, --help          эта справка
   -V, --version       версия
-```
+````
 
 ## Запуск на тестовых данных
-```bash
+````bash
 $ ./file-index --root fixtures/sample --output out/index.csv --verbose
 $ cat out/index.csv
 path,size,mtime,type,sha256,owner,group
@@ -46,10 +46,10 @@ fixtures/sample,4096,1797963076,directory,,tur,tur
 "fixtures/sample/с пробелом.txt",5,1797963076,"regular file",6667b2d1aab6a00caa5aee5af8ad9f1465e567abf1c209d15727d57b3e8f6e5f,tur,tur
 fixtures/sample/big.log,12,1797963076,"regular file",2751a3a2f303ad21752038085e2b8c5f98ecff61a2e4ebbd43506a941725be80,tur,tur
 fixtures/sample/normal.txt,6,1797963076,"regular file",5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03,tur,tur
-```
+````
 
 ## Запуск тестов
-```bash
+````bash
 $ bats tests/file-index.bats
 1..12
 ok 1 1. Пустой каталог
@@ -64,4 +64,4 @@ ok 9 9. --exclude работает
 ok 10 10. --max-size фильтрует
 ok 11 11. Формат JSONL валиден
 ok 12 12. Нет обязательных аргументов
-```
+````

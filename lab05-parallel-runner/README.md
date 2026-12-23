@@ -4,7 +4,7 @@
 Запускает команды из файла параллельно с пулом workers, собирает exit-коды, поддерживает таймауты и логирование.
 
 ## Быстрый старт
-```bash
+````bash
 ./parallel-run --jobs jobs.txt --max-workers 4
 ./parallel-run --jobs jobs.txt --format json
 ./parallel-run --jobs jobs.txt --timeout 10 --log-dir /tmp/logs
