@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+SCRIPT_NAME="fs-audit"
+SCRIPT_VERSION="1.0.0"
+ROOT=""; POLICY=""; FORMAT="text"; FIX=0; DRY_RUN=0; OUTPUT=""
+MAX_PERMS=644; FORBID_SETUID=true; FORBID_WW=true; ALLOWED_OWNERS=""
+usage() {
+    cat <<USAGE
+$SCRIPT_NAME $SCRIPT_VERSION — аудитор файловой системы.
+Сверяет права/владельцев каталога с policy.conf, находит нарушения.
+Режимы:
+  $SCRIPT_NAME --root DIR --policy POLICY
+  $SCRIPT_NAME --root DIR --policy POLICY --format json
+  $SCRIPT_NAME --root DIR --policy POLICY --fix --dry-run
+  $SCRIPT_NAME --root DIR --policy POLICY --fix
+Опции:
+  --root DIR        каталог сканирования (обязательно)
+  --policy FILE     файл политики (обязательно)
+  --format text|json формат отчёта
+  --fix             применять исправления (chmod)
+  --dry-run         с --fix: только показать, не менять
+  --output FILE     атомарно записать отчёт в файл
+  -h | -V           справка / версия
+USAGE
+}
+parse_args() {
+    while (( $# > 0 )); do
+        case "$1" in
+            --root) ROOT="${2:-}"; shift 2 ;;
+            --policy) POLICY="${2:-}"; shift 2 ;;
+            --format) FORMAT="${2:-}"; shift 2 ;;
+            --fix) FIX=1; shift ;;
+            --dry-run) DRY_RUN=1; shift ;;
+            --output) OUTPUT="${2:-}"; shift 2 ;;
+            -h|--help) usage; exit 0 ;;
+            -V|--version) printf '%s %s\n' "$SCRIPT_NAME" "$SCRIPT_VERSION"; exit 0 ;;
+            *) echo "$SCRIPT_NAME: неизвестный аргумент: $1" >&2; exit 2 ;;
+        esac
+    done
+    [[ -n "$ROOT" && -d "$ROOT" ]] || { echo "$SCRIPT_NAME: --root должен быть каталогом" >&2; exit 2; }
+    [[ -n "$POLICY" && -f "$POLICY" ]] || { echo "$SCRIPT_NAME: --policy должен существовать" >&2; exit 2; }
+    [[ "$FORMAT" == "text" || "$FORMAT" == "json" ]] || { echo "$SCRIPT_NAME: --format text|json" >&2; exit 2; }
+}
+load_policy() {
+    while IFS='=' read -r k v; do
+        k="${k//[[:space:]]/}"; v="${v//[[:space:]]/}"
+        [[ -z "$k" || "$k" == \#* ]] && continue
+        case "$k" in
+            max_perms) MAX_PERMS="$v" ;;
+            forbid_setuid) FORBID_SETUID="$v" ;;
+            forbid_ww) FORBID_WW="$v" ;;
+            allowed_owners) ALLOWED_OWNERS="$v" ;;
+        esac
+    done < "$POLICY"
+}
+# Возвращает строку нарушений (пусто = ок). Глобалы: VIOL, NEWPERM
+check_file() {
+    local perms="$1" owner="$2" path="$3"
+    VIOL=""; NEWPERM=""
+    local p=$((8#$perms))
+    local mask=$((8#$MAX_PERMS))
+    local extra=$(( p & ~mask & 0777 ))
+    local setbits=$(( p & 07000 ))
+    local ww=$(( p & 0002 ))
+    local list=",$ALLOWED_OWNERS,"
+    if (( extra != 0 )); then
+        VIOL+="perms>max($MAX_PERMS);"
+        NEWPERM=$(( p & mask ))
+    fi
+    if [[ "$FORBID_SETUID" == "true" ]] && (( setbits != 0 )); then
+        VIOL+="setuid/setgid;"
+        local base=${NEWPERM:-$p}
+        NEWPERM=$(( base & ~07000 ))
+    fi
+    if [[ "$FORBID_WW" == "true" ]] && (( ww != 0 )); then
+        VIOL+="world-writable;"
+        local base2=${NEWPERM:-$p}
+        NEWPERM=$(( base2 & ~0002 ))
+    fi
+    if [[ -n "$ALLOWED_OWNERS" && "$list" != *",$owner,"* ]]; then
+        VIOL+="owner($owner) not allowed;"
+    fi
+}
+scan() {
+    local violations=0 total=0
+    local json_first=1
+    local tmp=""
+    if [[ -n "$OUTPUT" ]]; then
+        mkdir -p "$(dirname "$OUTPUT")"
+        tmp=$(mktemp "${OUTPUT}.XXXXXX")
+        trap '[[ -n "$tmp" && -f "$tmp" ]] && rm -f "$tmp"' EXIT
+    fi
+    emit() { if [[ -n "$tmp" ]]; then printf '%s\n' "$1" >> "$tmp"; else printf '%s\n' "$1"; fi; }
+    if [[ "$FORMAT" == "json" ]]; then emit "["; fi
+    while IFS= read -r -d '' rec; do
+        total=$((total+1))
+        IFS='|' read -r perms owner _ path <<< "$rec"
+        check_file "$perms" "$owner" "$path"
+        [[ -z "$VIOL" ]] && continue
+        violations=$((violations+1))
+        if [[ "$FIX" == 1 && -f "$path" ]]; then
+            if [[ -n "$NEWPERM" ]]; then
+                if [[ "$DRY_RUN" == 1 ]]; then
+                    emit "DRY-RUN: chmod $(printf '%o' "$NEWPERM") '$path'"
+                else
+                    chmod "$(printf '%o' "$NEWPERM")" "$path" && emit "FIX: chmod $(printf '%o' "$NEWPERM") '$path'"
+                fi
+            fi
+        fi
+        if [[ "$FORMAT" == "json" ]]; then
+            (( json_first )) || emit ","
+            json_first=0
+            emit "  {\"path\":\"$path\",\"perms\":\"$perms\",\"owner\":\"$owner\",\"violations\":\"$VIOL\"}"
+        else
+            emit "VIOLATION: $path [$perms $owner] -> $VIOL"
+        fi
+    done < <(find "$ROOT" -printf '%m|%u|%g|%p\0')
+    if [[ "$FORMAT" == "json" ]]; then emit "]"; fi
+    local summary="SUMMARY: scanned=$total violations=$violations"
+    if [[ "$FORMAT" == "json" ]]; then
+        echo "$summary" >&2
+    else
+        emit "$summary"
+    fi
+    if [[ -n "$tmp" ]]; then mv "$tmp" "$OUTPUT"; fi
+}
+main() {
+    parse_args "$@"
+    load_policy
+    scan
+}
+main "$@"
