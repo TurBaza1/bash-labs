@@ -4,6 +4,7 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/libbashkit.sh
 source "$SCRIPT_DIR/lib/libbashkit.sh"
+trap bk_tmpdir_cleanup EXIT
 
 usage() {
   cat <<'USAGE'
