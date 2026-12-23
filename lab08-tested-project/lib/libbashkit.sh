@@ -130,3 +130,18 @@ for i in range(0, len(pairs), 2):
 print(json.dumps(obj, ensure_ascii=False))
 ' "$@"
 }
+
+_BK_TMPDIRS=()
+bk_tmpdir_cleanup() {
+  local d
+  for d in "${_BK_TMPDIRS[@]:-}"; do
+    [[ -n "$d" && -d "$d" ]] && rm -rf -- "$d"
+  done
+}
+bk_make_tempdir() {
+  local d
+  d="$(mktemp -d "${TMPDIR:-/tmp}/bk.XXXXXX")"
+  _BK_TMPDIRS+=("$d")
+  trap bk_tmpdir_cleanup EXIT
+  printf '%s\n' "$d"
+}
