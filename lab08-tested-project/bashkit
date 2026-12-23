@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/libbashkit.sh
+source "$SCRIPT_DIR/lib/libbashkit.sh"
+
+usage() {
+  cat <<'USAGE'
+bashkit — CLI поверх libbashkit.sh
+
+Использование:
+  bashkit validate --dir DIR [--config FILE] [--json] [--verbose]
+  bashkit --help
+  bashkit --version
+
+Команды:
+  validate   пакетная валидация входных файлов в каталоге
+
+Опции validate:
+  --dir DIR       каталог для проверки (обязательно)
+  --config FILE   INI-подобный конфиг (bk_read_config)
+  --json          вывод в JSON (bk_json_object)
+  --verbose       уровень логов DEBUG
+  -h, --help      справка
+  -V, --version   версия
+USAGE
+}
+
+cmd_validate() {
+  local dir="" cfg="" json=0 verbose=0
+  while (($#)); do
+    case "$1" in
+      --dir) dir="${2:-}"; shift 2 ;;
+      --config) cfg="${2:-}"; shift 2 ;;
+      --json) json=1; shift ;;
+      --verbose) verbose=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      -V|--version) echo "bashkit 1.0.0"; exit 0 ;;
+      *) echo "bashkit: неизвестный аргумент: $1" >&2; exit 2 ;;
+    esac
+  done
+
+  (( verbose )) && BK_LOG_LEVEL=DEBUG
+  [[ -n "$dir" ]] || { echo "bashkit: --dir обязателен" >&2; exit 2; }
+  [[ -d "$dir" ]] || { echo "bashkit: каталог не найден: $dir" >&2; exit 2; }
+
+  bk_require_cmds find sha256sum || exit 127
+  bk_log DEBUG "каталог: $dir"
+
+  if [[ -n "$cfg" ]]; then
+    bk_read_config "$cfg" || exit 2
+  fi
+
+  local ok=0 bad=0 f
+  while IFS= read -r -d '' f; do
+    if [[ -r "$f" && -s "$f" ]]; then
+      ok=$((ok+1))
+      bk_log DEBUG "OK: $f"
+    else
+      bad=$((bad+1))
+      echo "WARN: файл не читается или пуст: $f" >&2
+    fi
+  done < <(find "$dir" -type f -print0)
+
+  if (( json )); then
+    bk_json_object dir "$dir" ok "$ok" bad "$bad"
+  else
+    printf 'dir=%s ok=%d bad=%d\n' "$dir" "$ok" "$bad"
+  fi
+}
+
+case "${1:-}" in
+  --help|-h) usage ;;
+  --version|-V) echo "bashkit 1.0.0" ;;
+  validate) shift; cmd_validate "$@" ;;
+  *) echo "bashkit: используйте --help" >&2; exit 2 ;;
+esac
