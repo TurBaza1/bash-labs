@@ -35,29 +35,9 @@
 
 ## Тесты
 
-Запуск:
-
-    cd lab09-incident-automation
-    bats tests/incident-collect.bats
+    bats tests/incident-collect.bats   # 13 tests, 0 failures
     shellcheck --severity=error incident-collect
 
-Покрытие (13 тестов):
-
-1. `--help` выводит usage
-2. `--version` выводит версию
-3. без `--output` возвращает 2
-4. неизвестный аргумент возвращает 2
-5. `--dry-run` показывает план и не создаёт каталог
-6. сбор создаёт `report.md` и `report.json`
-7. отчёт содержит `uname` и `df`
-8. `checksums.txt` создаётся
-9. повторный запуск в непустой каталог возвращает 3
-10. секреты маскируются в `log_tail.txt`
-11. отсутствие команды даёт partial статус 1
-12. нет временных каталогов после запуска
-13. `--service` при недоступном URL даёт partial
-
-Результат:
-
-- `bats tests/incident-collect.bats` → **13 tests, 0 failures**
-- `shellcheck --severity=error incident-collect` → **0 ошибок**
+Покрываются приёмочные сценарии: полный успех, отсутствие сборщика в PATH,
+недоступный сервис, повторный запуск в непустой каталог, маскирование секретов,
+`--dry-run`, отсутствие временных каталогов после запуска.
