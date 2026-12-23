@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+SCRIPT_NAME="run-supervised"
+SCRIPT_VERSION="1.0.0"
+CMD=""; TIMEOUT=30; RETRIES=3; LOG_DIR=""; DRY_RUN=0; STATUS_FILE=""
+usage() {
+    cat <<USAGE
+$SCRIPT_NAME $SCRIPT_VERSION — супервизор процессов.
+Запускает команду с таймаутом, перезапускает при падении, логирует вывод.
+
+Использование:
+  $SCRIPT_NAME --command "cmd" [опции]
+
+Опции:
+  --command CMD       команда для запуска (обязательно)
+  --timeout SEC       таймаут выполнения (по умолчанию 30)
+  --retries N         количество попыток (по умолчанию 3)
+  --log-dir DIR       директория для логов stdout/stderr
+  --status-file FILE  файл статуса (PID, время запуска)
+  --dry-run           не запускать, только показать что будет
+  -h, --help          справка
+  -V, --version       версия
+USAGE
+}
+parse_args() {
+    while (( $# > 0 )); do
+        case "$1" in
+            --command) CMD="${2:-}"; shift 2 ;;
+            --timeout) TIMEOUT="${2:-30}"; shift 2 ;;
+            --retries) RETRIES="${2:-3}"; shift 2 ;;
+            --log-dir) LOG_DIR="${2:-}"; shift 2 ;;
+            --status-file) STATUS_FILE="${2:-}"; shift 2 ;;
+            --dry-run) DRY_RUN=1; shift ;;
+            -h|--help) usage; exit 0 ;;
+            -V|--version) printf '%s %s\n' "$SCRIPT_NAME" "$SCRIPT_VERSION"; exit 0 ;;
+            *) echo "$SCRIPT_NAME: неизвестный аргумент: $1" >&2; exit 2 ;;
+        esac
+    done
+    [[ -n "$CMD" ]] || { echo "$SCRIPT_NAME: не задан --command" >&2; exit 2; }
+    [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || { echo "$SCRIPT_NAME: --timeout должен быть числом" >&2; exit 2; }
+    [[ "$RETRIES" =~ ^[0-9]+$ ]] || { echo "$SCRIPT_NAME: --retries должен быть числом" >&2; exit 2; }
+}
+cleanup() {
+    local rc=$?
+    if [[ -n "${CHILD_PID:-}" ]] && kill -0 "$CHILD_PID" 2>/dev/null; then
+        kill -TERM "$CHILD_PID" 2>/dev/null || true
+        sleep 1
+        kill -9 "$CHILD_PID" 2>/dev/null || true
+    fi
+    exit $rc
+}
+cleanup_signal() {
+    if [[ -n "${STATUS_FILE:-}" && -f "$STATUS_FILE" ]]; then
+        rm -f "$STATUS_FILE"
+    fi
+    exit 130
+}
+trap cleanup EXIT
+trap cleanup_signal INT TERM
+
+write_status() {
+    local pid="$1" start_time="$2"
+    cat > "$STATUS_FILE" <<STATUS
+pid=$pid
+start_time=$start_time
+command=$CMD
+timeout=$TIMEOUT
+retries=$RETRIES
+STATUS
+}
+run_once() {
+    local attempt="$1"
+    local start_time
+    start_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    local stdout_log stderr_log
+    if [[ -n "$LOG_DIR" ]]; then
+        mkdir -p "$LOG_DIR"
+        stdout_log="$LOG_DIR/stdout.attempt${attempt}.log"
+        stderr_log="$LOG_DIR/stderr.attempt${attempt}.log"
+    else
+        stdout_log="/dev/null"
+        stderr_log="/dev/null"
+    fi
+    if (( DRY_RUN )); then
+        echo "[dry-run] $CMD (timeout=${TIMEOUT}s, attempt=${attempt}/${RETRIES})"
+        echo "[dry-run] stdout -> $stdout_log"
+        echo "[dry-run] stderr -> $stderr_log"
+        return 0
+    fi
+    timeout "$TIMEOUT" bash -c "$CMD" > "$stdout_log" 2> "$stderr_log" &
+    CHILD_PID=$!
+    if [[ -n "$STATUS_FILE" ]]; then
+        write_status "$CHILD_PID" "$start_time"
+    fi
+    wait "$CHILD_PID"
+    local rc=$?
+    CHILD_PID=""
+    return $rc
+}
+main() {
+    parse_args "$@"
+    local attempt=0 last_rc=0
+    while (( attempt < RETRIES )); do
+        (( attempt++ )) || true
+        echo "=== Попытка $attempt/$RETRIES ==="
+        if run_once "$attempt"; then
+            echo "Успех на попытке $attempt"
+            return 0
+        else
+            last_rc=$?
+            echo "Попытка $attempt завершилась с кодом $last_rc"
+            if (( attempt < RETRIES )); then
+                echo "Перезапуск через 1 секунду..."
+                sleep 1
+            fi
+        fi
+    done
+    echo "Все $RETRIES попыток исчерпаны"
+    return $last_rc
+}
+main "$@"
