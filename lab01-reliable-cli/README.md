@@ -4,10 +4,11 @@
 Строит CSV/JSONL индекс файлов: путь, размер, mtime, тип, SHA-256, владелец, группа.
 
 ## Быстрый старт
-
-    sudo apt install -y shellcheck bats
-    ./file-index --root ./fixtures/sample --output out/index.csv
-    ./file-index --help ; ./file-index --version
+````bash
+sudo apt install -y shellcheck bats
+./file-index --root ./fixtures/sample --output out/index.csv
+./file-index --help ; ./file-index --version
+````
 
 ## Опции
 | Опция | Описание |
@@ -42,9 +43,9 @@ trap cleanup EXIT INT TERM — временный файл удаляется п
 5. Требует Bash >= 4 (проверено на 5.3).
 
 ## Тесты
-
-    bats tests/file-index.bats   # 12 tests, 0 failures
-
+````bash
+bats tests/file-index.bats   # 12 tests, 0 failures
+````
 Покрываются 7 обязательных сценариев методички (пустой каталог, несуществующий корень, нечитаемый файл, имена с пробелами и \n, прерывание SIGINT, невалидный формат, повторный запуск) + 5 доп. (--dry-run, --exclude, --max-size, JSONL, отсутствие аргументов).
 
 ## Контрольные вопросы
