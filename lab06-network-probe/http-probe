@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+set -Euo pipefail
+SCRIPT_NAME="http-probe"
+SCRIPT_VERSION="1.0.0"
+URL=""; URLS_FILE=""; EXPECT_STATUS=200; EXPECT_BODY=""; RETRIES=1; TIMEOUT=10; WATCH=0; INTERVAL=10; FORMAT="text"
+usage() {
+    cat <<USAGE
+$SCRIPT_NAME $SCRIPT_VERSION — сетевой мониторинг HTTP-эндпоинтов.
+Проверяет доступность URL, код ответа и тело.
+Режимы:
+  $SCRIPT_NAME --url URL
+  $SCRIPT_NAME --url URL --expect-status 200
+  $SCRIPT_NAME --url URL --expect-body "ok"
+  $SCRIPT_NAME --url URL --retries 3 --timeout 5
+  $SCRIPT_NAME --url URL --watch --interval 10
+  $SCRIPT_NAME --urls urls.txt --format json
+Опции:
+  --url URL           один URL для проверки
+  --urls FILE         файл со списком URL (по одному на строку)
+  --expect-status N   ожидаемый HTTP-код (200 по умолчанию)
+  --expect-body TEXT  ожидаемая подстрока в теле ответа
+  --retries N         число попыток (1 по умолчанию)
+  --timeout SEC       таймаут на попытку (10 по умолчанию)
+  --watch             периодический режим
+  --interval SEC      интервал в режиме --watch (10 по умолчанию)
+  --format text|json  формат отчёта
+  -h / -V             справка / версия
+USAGE
+}
+parse_args() {
+    while (( $# > 0 )); do
+        case "$1" in
+            --url) URL="${2:-}"; shift 2 ;;
+            --urls) URLS_FILE="${2:-}"; shift 2 ;;
+            --expect-status) EXPECT_STATUS="${2:-200}"; shift 2 ;;
+            --expect-body) EXPECT_BODY="${2:-}"; shift 2 ;;
+            --retries) RETRIES="${2:-1}"; shift 2 ;;
+            --timeout) TIMEOUT="${2:-10}"; shift 2 ;;
+            --watch) WATCH=1; shift ;;
+            --interval) INTERVAL="${2:-10}"; shift 2 ;;
+            --format) FORMAT="${2:-}"; shift 2 ;;
+            -h|--help) usage; exit 0 ;;
+            -V|--version) printf '%s %s\n' "$SCRIPT_NAME" "$SCRIPT_VERSION"; exit 0 ;;
+            *) echo "$SCRIPT_NAME: неизвестный аргумент: $1" >&2; exit 2 ;;
+        esac
+    done
+    if [[ -z "$URL" && -z "$URLS_FILE" ]]; then
+        echo "$SCRIPT_NAME: нужен --url или --urls" >&2; exit 2
+    fi
+    if [[ -n "$URLS_FILE" && ! -f "$URLS_FILE" ]]; then
+        echo "$SCRIPT_NAME: --urls файл не найден: $URLS_FILE" >&2; exit 2
+    fi
+    [[ "$FORMAT" == "text" || "$FORMAT" == "json" ]] || { echo "$SCRIPT_NAME: --format text|json" >&2; exit 2; }
+}
+probe_once() {
+    local url="$1"
+    local http_code body time_ms
+    local tmp_body
+    tmp_body=$(mktemp)
+    http_code=$(curl -s -o "$tmp_body" -w '%{http_code}' --max-time "$TIMEOUT" "$url" 2>/dev/null) || true
+    time_ms=$(curl -s -o /dev/null -w '%{time_total}' --max-time "$TIMEOUT" "$url" 2>/dev/null) || true
+    body=$(cat "$tmp_body" 2>/dev/null) || true
+    rm -f "$tmp_body"
+    # time_total в секундах с точностью до мс, конвертируем
+    time_ms=$(printf '%.0f' "$(echo "$time_ms * 1000" | bc -l 2>/dev/null || echo 0)" 2>/dev/null) || time_ms=0
+    local ok=true
+    local violations=""
+    if [[ "$http_code" != "$EXPECT_STATUS" ]]; then
+        ok=false
+        violations+="status=$http_code(expected=$EXPECT_STATUS);"
+    fi
+    if [[ -n "$EXPECT_BODY" && "$body" != *"$EXPECT_BODY"* ]]; then
+        ok=false
+        violations+="body-mismatch;"
+    fi
+    if [[ -z "$http_code" || "$http_code" == "000" ]]; then
+        ok=false
+        violations+="connection-failed;"
+    fi
+    echo "$ok|$http_code|$time_ms|$violations"
+}
+probe_once() {
+    local url="$1"
+    local http_code body time_ms
+    local tmp_body
+    tmp_body=$(mktemp)
+    http_code=$(curl -s -o "$tmp_body" -w '%{http_code}' --max-time "$TIMEOUT" "$url" 2>/dev/null) || true
+    time_ms=$(curl -s -o /dev/null -w '%{time_total}' --max-time "$TIMEOUT" "$url" 2>/dev/null) || true
+    body=$(cat "$tmp_body" 2>/dev/null) || true
+    rm -f "$tmp_body"
+    # time_total в секундах с точностью до мс, конвертируем
+    time_ms=$(printf '%.0f' "$(echo "$time_ms * 1000" | bc -l 2>/dev/null || echo 0)" 2>/dev/null) || time_ms=0
+    local ok=true
+    local violations=""
+    if [[ "$http_code" != "$EXPECT_STATUS" ]]; then
+        ok=false
+        violations+="status=$http_code(expected=$EXPECT_STATUS);"
+    fi
+    if [[ -n "$EXPECT_BODY" && "$body" != *"$EXPECT_BODY"* ]]; then
+        ok=false
+        violations+="body-mismatch;"
+    fi
+    if [[ -z "$http_code" || "$http_code" == "000" ]]; then
+        ok=false
+        violations+="connection-failed;"
+    fi
+    echo "$ok|$http_code|$time_ms|$violations"
+}
+probe_with_retries() {
+    local url="$1"
+    local attempt=0 result=""
+    while (( attempt < RETRIES )); do
+        attempt=$((attempt + 1))
+        result=$(probe_once "$url")
+        local ok
+        ok=$(echo "$result" | cut -d'|' -f1)
+        if [[ "$ok" == "true" ]]; then
+            echo "$result"
+            return 0
+        fi
+        if (( attempt < RETRIES )); then
+            sleep 1
+        fi
+    done
+    echo "$result"
+    return 1
+}
+check_url() {
+    local url="$1"
+    local result
+    result=$(probe_with_retries "$url") || true
+    local ok http_code time_ms violations
+    IFS='|' read -r ok http_code time_ms violations <<< "$result"
+    if [[ "$FORMAT" == "json" ]]; then
+        printf '{"url":"%s","status":%s,"time_ms":%s,"ok":%s,"violations":"%s"}\n' \
+            "$url" "${http_code:-0}" "${time_ms:-0}" "$ok" "$violations"
+    else
+        if [[ "$ok" == "true" ]]; then
+            echo "OK: $url [$http_code] ${time_ms}ms"
+        else
+            echo "FAIL: $url [$http_code] ${time_ms}ms -> $violations"
+        fi
+    fi
+    [[ "$ok" == "true" ]]
+}
+main() {
+    parse_args "$@"
+    local -a urls=()
+    if [[ -n "$URL" ]]; then
+        urls+=("$URL")
+    fi
+    if [[ -n "$URLS_FILE" ]]; then
+        while IFS= read -r line; do
+            [[ -z "$line" || "$line" == \#* ]] && continue
+            urls+=("$line")
+        done < "$URLS_FILE"
+    fi
+    local total=${#urls[@]} failed=0
+    if (( total == 0 )); then
+        echo "Нет URL для проверки"
+        exit 0
+    fi
+    if (( WATCH )); then
+        while true; do
+            local ts failed_w=0
+            for url in "${urls[@]}"; do
+                ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                if check_url "$url"; then :; else failed_w=$((failed_w + 1)); fi
+            done
+            echo "[$ts] проверено=$total ошибок=$failed_w"
+            sleep "$INTERVAL"
+        done
+    fi
+    if [[ "$FORMAT" == "json" ]]; then
+        echo "["
+    fi
+    local first=1
+    for url in "${urls[@]}"; do
+        if check_url "$url"; then
+            :
+        else
+            failed=$((failed + 1))
+        fi
+        if [[ "$FORMAT" == "json" ]]; then
+            (( first )) || echo ","
+            first=0
+        fi
+    done
+    if [[ "$FORMAT" == "json" ]]; then
+        echo "]"
+        printf '{"total":%d,"failed":%d}\n' "$total" "$failed" >&2
+    else
+        echo "Всего: $total, Ошибок: $failed"
+    fi
+    if (( failed > 0 )); then
+        exit 1
+    fi
+}
+main "$@"
