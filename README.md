@@ -9,7 +9,7 @@
 - [Лаба 4: Аудитор ФС (fs-audit)](lab04-filesystem-auditor/README.md)
 - [Лаба 5: Параллельный исполнитель (parallel-run)](lab05-parallel-runner/README.md)
 - [Лаба 6: Сетевой мониторинг (http-probe)](lab06-network-probe/README.md)
-- Лаба 7: Резервное копирование (backupctl) — в процессе
+- [Лаба 7: Резервное копирование (backupctl)](lab07-backup-engine/README.md)
 - Лаба 8: Тестируемый проект (bashkit) — в процессе
 - Лаба 9: Автоматизация инцидентов (incident-collect) — в процессе
 

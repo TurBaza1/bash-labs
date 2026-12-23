@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+set -Euo pipefail
+SCRIPT_NAME="backupctl"
+SCRIPT_VERSION="1.0.0"
+SOURCE=""; DEST=""; KEEP=5; FORMAT="tar.gz"; DRY_RUN=0; LIST=0; RESTORE_FROM=""; VERIFY=""; RESTORE_MODE=0
+usage() {
+    cat <<USAGE
+$SCRIPT_NAME $SCRIPT_VERSION — резервное копирование с ротацией.
+Режимы:
+  $SCRIPT_NAME --source DIR --dest DIR
+  $SCRIPT_NAME --source DIR --dest DIR --keep N
+  $SCRIPT_NAME --source DIR --dest DIR --dry-run
+  $SCRIPT_NAME --list --dest DIR
+  $SCRIPT_NAME --restore --dest DIR --from BACKUP
+  $SCRIPT_NAME --verify --dest DIR --from BACKUP
+Опции:
+  --source DIR      исходный каталог (обязательно для backup)
+  --dest DIR        каталог хранения бэкапов (обязательно)
+  --keep N          хранить N последних бэкапов (5 по умолчанию)
+  --format tar.gz|tar.bz2|zip формат архива
+  --dry-run         показать план без выполнения
+  --list            список бэкапов в --dest
+  --restore         восстановить из бэкапа
+  --from FILE       путь к бэкапу (для --restore/--verify)
+  --verify          проверить целостность бэкапа (sha256)
+  -h / -V           справка / версия
+USAGE
+}
+parse_args() {
+    while (( $# > 0 )); do
+        case "$1" in
+            --source) SOURCE="${2:-}"; shift 2 ;;
+            --dest) DEST="${2:-}"; shift 2 ;;
+            --keep) KEEP="${2:-5}"; shift 2 ;;
+            --format) FORMAT="${2:-}"; shift 2 ;;
+            --dry-run) DRY_RUN=1; shift ;;
+            --list) LIST=1; shift ;;
+            --restore) RESTORE_MODE=1; shift ;;
+            --from) RESTORE_FROM="${2:-}"; shift 2 ;;
+            --verify) VERIFY="VERIFY_MODE"; shift ;;
+            -h|--help) usage; exit 0 ;;
+            -V|--version) printf '%s %s\n' "$SCRIPT_NAME" "$SCRIPT_VERSION"; exit 0 ;;
+            *) echo "$SCRIPT_NAME: неизвестный аргумент: $1" >&2; exit 2 ;;
+        esac
+    done
+    [[ -n "$DEST" ]] || { echo "$SCRIPT_NAME: --dest обязателен" >&2; exit 2; }
+    [[ "$FORMAT" == "tar.gz" || "$FORMAT" == "tar.bz2" || "$FORMAT" == "zip" ]] || { echo "$SCRIPT_NAME: --format tar.gz|tar.bz2|zip" >&2; exit 2; }
+}
+ext() {
+    case "$FORMAT" in
+        tar.gz) echo "tar.gz" ;;
+        tar.bz2) echo "tar.bz2" ;;
+        zip) echo "zip" ;;
+    esac
+}
+do_list() {
+    local pattern="backup-*.$(ext)"
+    if [[ ! -d "$DEST" ]]; then
+        echo "Каталог $DEST не существует"
+        return 1
+    fi
+    local count=0
+    for f in "$DEST"/$pattern; do
+        [[ -f "$f" ]] || continue
+        local size sha
+        size=$(stat -c%s "$f" 2>/dev/null || echo 0)
+        sha=$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1 || echo "unknown")
+        echo "$f  size=$size  sha256=$sha"
+        count=$((count + 1))
+    done
+    echo "Всего бэкапов: $count"
+}
+do_backup() {
+    [[ -d "$SOURCE" ]] || { echo "$SCRIPT_NAME: --source не каталог: $SOURCE" >&2; exit 2; }
+    if (( ! DRY_RUN )); then mkdir -p "$DEST"; fi
+    local ts
+    ts=$(date -u +%Y%m%dT%H%M%SZ)
+    local backup_name="backup-${ts}.$(ext)"
+    local backup_path="$DEST/$backup_name"
+    if (( DRY_RUN )); then
+        echo "[dry-run] Создать $backup_path из $SOURCE"
+        echo "[dry-run] Оставить $KEEP последних бэкапов"
+        return 0
+    fi
+    case "$FORMAT" in
+        tar.gz) tar -czf "$backup_path" -C "$(dirname "$SOURCE")" "$(basename "$SOURCE")" ;;
+        tar.bz2) tar -cjf "$backup_path" -C "$(dirname "$SOURCE")" "$(basename "$SOURCE")" ;;
+        zip) (cd "$(dirname "$SOURCE")" && zip -r "$backup_path" "$(basename "$SOURCE")") ;;
+    esac
+    sha256sum "$backup_path" > "${backup_path}.sha256"
+    echo "Создан: $backup_path"
+    # Ротация
+    local pattern="backup-*.$(ext)"
+    local -a backups=()
+    for f in "$DEST"/$pattern; do
+        [[ -f "$f" ]] && backups+=("$f")
+    done
+    local n=${#backups[@]}
+    if (( n > KEEP )); then
+        local to_remove=$(( n - KEEP ))
+        IFS=$'\n' sorted=($(printf '%s\n' "${backups[@]}" | sort))
+        for (( i=0; i<to_remove; i++ )); do
+            echo "Удалён старый: ${sorted[$i]}"
+            rm -f "${sorted[$i]}" "${sorted[$i]}.sha256"
+        done
+    fi
+}
+do_restore() {
+    [[ -f "$RESTORE_FROM" ]] || { echo "$SCRIPT_NAME: --from файл не найден: $RESTORE_FROM" >&2; exit 2; }
+    if (( DRY_RUN )); then
+        echo "[dry-run] Восстановить $RESTORE_FROM в $SOURCE (или текущий каталог)"
+        return 0
+    fi
+    local target="${SOURCE:-.}"
+    mkdir -p "$target"
+    case "$FORMAT" in
+        tar.gz|tar.bz2) tar -xf "$RESTORE_FROM" -C "$target" ;;
+        zip) unzip -o "$RESTORE_FROM" -d "$target" ;;
+    esac
+    echo "Восстановлено в $target"
+}
+do_verify() {
+    [[ -f "$VERIFY" ]] || { echo "$SCRIPT_NAME: --from файл не найден: $VERIFY" >&2; exit 2; }
+    local sha_file="${VERIFY}.sha256"
+    if [[ -f "$sha_file" ]]; then
+        sha256sum -c "$sha_file"
+    else
+        echo "sha256 файл отсутствует, вычисляем..."
+        sha256sum "$VERIFY"
+    fi
+}
+main() {
+    parse_args "$@"
+    if (( LIST )); then
+        do_list
+    elif (( RESTORE_MODE )) && [[ -n "$RESTORE_FROM" ]]; then
+        do_restore
+    elif [[ "$VERIFY" == "VERIFY_MODE" && -n "$RESTORE_FROM" && "$RESTORE_FROM" != "RESTORE_MODE" ]]; then
+        VERIFY="$RESTORE_FROM"
+        do_verify
+    elif [[ -n "$SOURCE" ]]; then
+        do_backup
+    else
+        echo "$SCRIPT_NAME: нужен --source (backup) или --list/--restore/--verify" >&2
+        exit 2
+    fi
+}
+main "$@"
