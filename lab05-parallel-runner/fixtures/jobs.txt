@@ -1,0 +1,5 @@
+echo job1
+sleep 0.5 && echo job2
+echo job3
+sleep 0.3 && echo job4
+false
