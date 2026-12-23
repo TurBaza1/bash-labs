@@ -4,11 +4,55 @@
 Проверяет доступность URL: HTTP-код, время ответа, содержимое тела. Поддерживает повторные попытки, таймауты, пакетную проверку из файла и периодический режим `--watch`.
 
 ## Обязательные режимы (из методички)
-````bash
-http-probe --url URL
-http-probe --url URL --expect-status 200
-http-probe --url URL --expect-body "ok"
-http-probe --url URL --retries 3 --timeout 5
-http-probe --url URL --watch --interval 10
-http-probe --urls urls.txt --format json```
 
+    http-probe --url URL
+    http-probe --url URL --expect-status 200
+    http-probe --url URL --expect-body "ok"
+    http-probe --url URL --retries 3 --timeout 5
+    http-probe --url URL --watch --interval 10
+    http-probe --urls urls.txt --format json
+
+## Опции
+| Опция | Описание |
+|-------|----------|
+| --url URL | один URL (или --urls FILE) |
+| --urls FILE | файл со списком URL |
+| --expect-status N | ожидаемый HTTP-код (200 по умолчанию) |
+| --expect-body TEXT | подстрока, которую должно содержать тело |
+| --retries N | число попыток (1 по умолчанию) |
+| --timeout SEC | таймаут на попытку (10 по умолчанию) |
+| --watch | периодический режим |
+| --interval SEC | интервал в --watch (10 по умолчанию) |
+| --format text/json | формат отчёта |
+| -h / -V | справка / версия |
+
+## Формат urls.txt
+По одному URL на строку. Пустые строки и строки с `#` пропускаются.
+
+## Архитектура
+- `parse_args` — разбор опций, валидация url/urls/format
+- `probe_once` — один запрос через `curl -w '%{http_code}\|%{time_total}'`, извлечение кода, тела, времени; сравнение с `--expect-status` и `--expect-body`
+- `probe_with_retries` — цикл попыток с задержкой 1 сек, ранний выход при успехе
+- `check_url` — форматирование результата (text/json) и возврат кода
+- `main` — сбор списка URL, обычный или `--watch` режим, подсчёт ошибок
+
+## Модель времени
+Время ответа берётся из `curl %{time_total}` (секунды) и конвертируется в миллисекунды. Таймаут задаётся через `curl --max-time` — это сетевой таймаут на весь запрос.
+
+## Ограничения
+1. `--watch` рассчитан на text-вывод; в json-режиме печатает объекты без обрамления массива.
+2. `--expect-body` — подстрочное сравнение, без regex.
+3. HTTPS-сертификаты не проверяются отдельно (зависит от системного curl).
+4. Нет поддержки POST/PUT и заголовков (только GET).
+
+## Тесты
+bats tests/http-probe.bats — 12 tests, 0 failures. Тесты поднимают локальный Python HTTP-сервер (без внешней сети).
+
+## Контрольные вопросы
+1. Как получить HTTP-код без тела? `curl -s -o /dev/null -w '%{http_code}' URL` — тело в /dev/null, код в stdout.
+2. Зачем `--retries`, если есть `--timeout`? Таймаут ловит зависание одного запроса, retries — временные сетевые сбои (5xx, connection reset). Это разные классы отказов.
+3. Чем `--watch` отличается от cron? `--watch` — долгоживущий процесс с состоянием и непрерывным выводом; cron — отдельные запуски. Watch даёт тренд по времени.
+4. Как избежать busy-loop в watch? `sleep "$INTERVAL"` между циклами; интервал по умолчанию 10 сек, не 0.
+
+## Автор
+TurBaza1 (artur.valiullin.03.03@gmail.com)
