@@ -4,7 +4,7 @@
 Анализирует логи Combined Log Format: классы ответов (2xx/3xx/4xx/5xx), топ URL и IP по ошибкам, перцентили p50/p95/p99, объём данных, некорректные строки.
 
 ## Быстрый старт
-`    
+````bash
 awk -v LINES=100000 -f scripts/generate-logs.awk > fixtures/access.log
 ./log-report --input fixtures/access.log --top 10
 ./log-report --input fixtures/access.log --format json
