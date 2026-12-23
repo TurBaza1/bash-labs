@@ -24,17 +24,6 @@ incident-collect — сбор диагностики для инцидента
                    [--max-parallel 4] [--redact-config FILE] [--dry-run]
   incident-collect --help
   incident-collect --version
-
-Опции:
-  --output DIR          каталог отчёта (обязательно)
-  --window TIME         окно (5m, 1h, 300s) по умолчанию 5m
-  --service URL         endpoint для HTTP-проверки
-  --log FILE            путь к журналу для последних строк
-  --max-parallel N      лимит параллельных сборщиков (по умолчанию 4)
-  --redact-config FILE  правила маскирования секретов
-  --dry-run             показать план без выполнения
-  -h, --help            справка
-  -V, --version         версия
 USAGE
 }
 
@@ -73,15 +62,17 @@ run_collector() {
   local name="$1"; shift
   local out="$1"; shift
   local f="$out/${name}.txt"
-  if ! command -v "$1" >/dev/null 2>&1; then
-    ERRORS+=("$name: отсутствует команда $1")
+  local cmd="$1"
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    ERRORS+=("$name: отсутствует команда $cmd")
     PARTIAL=1
     return 0
   fi
-  if timeout 10 "$@" > "$f" 2>&1; then
+  if "$@" > "$f" 2>&1; then
     RESULTS+=("$name: ok")
   else
-    ERRORS+=("$name: ошибка/тайм-аут")
+    local rc=$?
+    ERRORS+=("$name: ошибка rc=$rc")
     PARTIAL=1
   fi
 }
@@ -147,17 +138,17 @@ collect_all() {
   local out="$1"
   local cfg="$2"
 
-  run_collector uname "$out" uname uname -a
-  run_collector memory "$out" free free -m
-  run_collector disk "$out" df df -h
-  run_collector inode "$out" df df -i
-  run_collector ps "$out" ps ps aux
+  run_collector uname "$out" uname -a
+  run_collector memory "$out" free -m
+  run_collector disk "$out" df -h
+  run_collector inode "$out" df -i
+  run_collector ps "$out" ps aux
   if [[ -n "$LOG_FILE" && -r "$LOG_FILE" ]]; then
     tail -n 100 "$LOG_FILE" > "$out/log_tail.txt" 2>/dev/null || true
   fi
   if [[ -n "$SERVICE" ]]; then
     if command -v curl >/dev/null 2>&1; then
-      if timeout 10 curl --fail-with-body -sS "$SERVICE" -o "$out/http_body.txt"; then
+      if curl --fail-with-body -sS "$SERVICE" -o "$out/http_body.txt"; then
         RESULTS+=("http: ok")
       else
         ERRORS+=("http: ошибка")

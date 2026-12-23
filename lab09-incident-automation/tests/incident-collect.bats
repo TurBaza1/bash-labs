@@ -74,10 +74,10 @@ teardown() {
 @test "отсутствие команды даёт partial статус 1" {
   local fakebin="$TEST_DIR/fakebin"
   mkdir -p "$fakebin"
-  run env PATH="$fakebin" ./incident-collect --output "$TEST_DIR/out"
+  ln -sf /bin/bash "$fakebin/bash"
+  run env PATH="$fakebin" /bin/bash ./incident-collect --output "$TEST_DIR/out"
   [ "$status" -eq 1 ]
 }
-
 @test "нет временных каталогов после запуска" {
   rm -rf "${TMPDIR:-/tmp}"/incident.* 2>/dev/null || true
   ./incident-collect --output "$TEST_DIR/out"
