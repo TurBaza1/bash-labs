@@ -4,12 +4,14 @@
 Создаёт архивы каталога, хранит N последних бэкапов, поддерживает восстановление и проверку целостности (sha256).
 
 ## Обязательные режимы (из методички)
-    backupctl --source DIR --dest DIR
-    backupctl --source DIR --dest DIR --keep N
-    backupctl --source DIR --dest DIR --dry-run
-    backupctl --list --dest DIR
-    backupctl --restore --dest DIR --from BACKUP
-    backupctl --verify --dest DIR --from BACKUP
+````bash
+backupctl --source DIR --dest DIR
+backupctl --source DIR --dest DIR --keep N
+backupctl --source DIR --dest DIR --dry-run
+backupctl --list --dest DIR
+backupctl --restore --dest DIR --from BACKUP
+backupctl --verify --dest DIR --from BACKUP
+```
 
 ## Опции
 | Опция | Описание |

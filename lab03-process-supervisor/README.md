@@ -4,11 +4,13 @@
 Запускает команду с таймаутом, перезапускает при падении, логирует stdout/stderr в отдельные файлы, пишет статус-файл с PID и временем запуска.
 
 ## Быстрый старт
-    ./run-supervised --command "echo hello" --log-dir /tmp/logs
-    ./run-supervised --command "sleep 10" --timeout 2 --retries 3
-    ./run-supervised --command "echo test" --dry-run
-    ./run-supervised --command "cmd" --status-file /tmp/status.txt
-    eof
+````bash
+./run-supervised --command "echo hello" --log-dir /tmp/logs
+./run-supervised --command "sleep 10" --timeout 2 --retries 3
+./run-supervised --command "echo test" --dry-run
+./run-supervised --command "cmd" --status-file /tmp/status.txt
+eof
+```
 
 ## Архитектура
 - `parse_args` — разбор длинных опций, валидация timeout/retries
